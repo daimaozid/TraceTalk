@@ -2,3 +2,5 @@
 *.trn
 *.zip
 .DS_Store
+dev
+tags
