@@ -21,6 +21,62 @@ def fopen(fpath):
 def fclose(f):
     f.close()
 
+# Vectorize input document to calculate cos similarity
+def vectorize(inputDict, regionDict):
+    result = []
+    # TF-IDF of a word in input is set to 0
+    # if it's in a region but is not in the input itself
+
+    # For every word in region, check if it's in input
+    # If it is, append (input tf-idf, region tf-idf)
+    # Else, append (0, region tf-idf)
+    for rw in regionDict["wordcount"].keys():
+        r_score = regionDict["tf_idf"][rw]
+        i_score = 0
+        if rw in inputDict["wordset"]:
+            i_score = inputDict["tf_idf"][rw]
+        result.append((i_score, r_score))
+
+    return result
+
+# Calculate tfidf given a dictionary of word frequencies
+# and wordsets to compare to
+def calc_tfidf(word_dict, wordset_list):
+    # TF
+    word_dict["tf"] = {}
+    word_dict["tf_idf"] = {}
+    total = word_dict["totalcount"]
+    for (w, wc) in word_dict["wordcount"].items():
+        # We add 1 to avoid division by 0
+        word_dict["tf"][w] = math.log10(wc / (total + 1))
+
+    # IDF
+        # How many regions a word belongs to
+        region_count = 0
+        for ws in wordset_list:
+            if w in ws:
+                region_count += 1
+
+        # Number of regions / regions containing word
+        # We add 1 to avoid division by 0
+        idf = math.log10(len(g_regions) / (region_count + 1))
+        for (w, tf) in word_dict["tf"].items():
+            tf_idf = tf * idf
+            word_dict["tf_idf"][w] = tf_idf
+
+
+# Cosine similarity with TF-IDF
+def calc_cos_similarity(vec_pair):
+    # Numerator = Dot product of input doc and region
+    dp = sum(qi * di for qi, di in vec_pair)
+
+    # Denominator = Magnitude of input times magnitude of region
+    mag_input = sum(qi ** 2 for qi, di in vec_pair) ** 0.5
+    mag_region = sum(di ** 2 for qi, di in vec_pair) ** 0.5
+    mp = mag_input * mag_region
+
+    return dp / mp
+
 # Parse .trn files
 def parse_trn(f):
 
@@ -61,6 +117,42 @@ def parse_trn(f):
 
     return res
 
+# Parse input files
+# Treat them as purely text documents of words
+# Calculate a TF-IDF vector and compare cosine similarity
+def parse_txt(f):
+    res = {
+        "wordcount": {},
+        "totalcount": 0,
+        "tf": {},
+        "tf_idf": {},
+        "wordset": set()
+    }
+    wc = res["wordcount"]
+    # Get wc and calculate TF
+    for line in f:
+        for w in line.strip().split():
+            res["totalcount"] = res.get("totalcount", 0) + 1
+            w = w.lower().strip()
+            if w not in g_ignoreWords:
+                wc[w] = wc.get(w, 0) + 1
+
+    # Create wordset
+    res["wordset"] = set(res["wordcount"].keys())
+
+    # Calculate TF-IDF
+    # print(res)
+    calc_tfidf(res, g_wordset_array)
+
+    # Vectorize and compare cosine similarity
+    region_results = {}
+    for r in g_regions.keys():
+        vec_pair = vectorize(res, g_regions[r])
+        cos_sim = calc_cos_similarity(vec_pair)
+        region_results[r] = cos_sim
+
+    return region_results
+
 def clean_res(res, wc_min):
     # Remove all wordcounts below a threshold
     wc = res["wordcount"]
@@ -90,7 +182,9 @@ def parse_file(fpath, ftype):
             case ".info":
                 print("TODO: Implement .info (training file) support")
             case _:
-                print(f"Unsupported file type: {ftype}")
+                print(f"Input file: {fpath.name}")
+                res = parse_txt(f)
+                print(res)
         fclose(f)
 
 # Puts all the results in a list of res into the correct regions
@@ -112,21 +206,12 @@ def res_to_region(res_list):
         g_regions[region]["wordcount"] = dict(merge)
         g_regions[region]["totalcount"] += r["totalcount"]
 
-def calc_tfidf():
-    # TF
-    for k in g_regions.keys():
-        g_regions[k]["tf"] = {}
-        g_regions[k]["tf_idf"] = {}
-        total = g_regions[k]["totalcount"]
-        for (w, wc) in g_regions[k]["wordcount"].items():
-            g_regions[k]["tf"][w] = wc / total
+# Generate set of words for each region
+def region_wordset_init():
+    for r in g_regions.keys():
+        words = g_regions[r]["wordcount"].keys()
+        g_regions[r]["wordset"] = set(words)
 
-    # IDF
-        # Number of regions / regions containing word
-        idf = math.log(len(g_regions))
-        for (w, tf) in g_regions[k]["tf"].items():
-            tf_idf = tf * idf
-            g_regions[k]["tf_idf"][w] = tf_idf
 
 # Generate histogram of wc
 def histogram(res, top_n):
@@ -173,6 +258,9 @@ g_regions = {
     "south": {},
     "middle": {},
 }
+
+# Set of words per region
+g_wordset_array = []
 
 # List of UCSB docs by region
 g_UCSB_docs_region = {
@@ -241,17 +329,32 @@ for i in range(1, len(sys.argv)):
     else:
         g_loadlist.append(fpath)
 
-# Parse individual files
-for fp in g_flist:
+# Parse training files
+for fp in g_trainlist:
     # print(f"Parsing {fp.name}")
     parse_file(fp, fp.suffix)
 
 # Put files into appropriate regions
 res_to_region(g_res)
 
-calc_tfidf()
-for k in g_regions.keys():
-    print(f"{k} tf: {g_regions[k]["tf_idf"]}")
+# Create set of words for each region
+region_wordset_init()
+
+# Create list of words to check
+for r in g_regions.keys():
+    g_wordset_array.append(g_regions[r]["wordset"])
+
+# Calculate tfidf scores per region
+for r in g_regions.keys():
+    calc_tfidf(g_regions[r], g_wordset_array)
+
+# Parse individual input files
+for fp in g_flist:
+    # print(f"Parsing {fp.name}")
+    parse_file(fp, fp.suffix)
+
+# for k in g_regions.keys():
+    # print(f"{k} tf: {g_regions[k]["tf_idf"]}")
 
 # visualize(g_res, 10)
 
