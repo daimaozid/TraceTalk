@@ -1,6 +1,9 @@
 # final_project/TraceTalk.py
 import sys
+import re
+import math
 from pathlib import Path
+from collections import Counter
 
 ###HELPERS###
 
@@ -26,7 +29,13 @@ def parse_trn(f):
         # Set of speakers
         "speakers": set(),
         # Dictionary of non-ignored words and their counts
-        "wordcount": dict()
+        "wordcount": dict(),
+        # Count of all words in the document not including speakers
+        "totalcount": 0,
+        # ID of doc
+        "filename": "",
+        # ID of doc
+        "id": -1
     }
 
     for line in f:
@@ -45,6 +54,7 @@ def parse_trn(f):
         wc = res["wordcount"]
 
         for w in words:
+            res["totalcount"] += 1
             w = w.lower().strip()
             if w not in g_ignoreWords:
                 wc[w] = wc.get(w, 0) + 1
@@ -68,7 +78,12 @@ def parse_file(fpath, ftype):
             case ".trn":
                 # res = clean_res(parse_trn(f), 1)
                 res = parse_trn(f)
+
                 res["filename"] = fpath.name
+
+                fid = re.search(r"\d+", fpath.stem)
+                res["id"] = int(fid.group())
+
                 g_res.append(res)
             case ".cha":
                 print("TODO: Implement .cha support")
@@ -77,6 +92,41 @@ def parse_file(fpath, ftype):
             case _:
                 print(f"Unsupported file type: {ftype}")
         fclose(f)
+
+# Puts all the results in a list of res into the correct regions
+def res_to_region(res_list):
+    for r in res_list:
+        region = None
+
+        # Find which region the doc belongs to
+        for k, s in g_UCSB_docs_region.items():
+            if r["id"] in s:
+                region = k
+                break
+
+        # print(f"Putting {r["filename"]} into {region}")
+
+        # Merge
+        merge = Counter(g_regions[region]["wordcount"])
+        merge += Counter(r["wordcount"])
+        g_regions[region]["wordcount"] = dict(merge)
+        g_regions[region]["totalcount"] += r["totalcount"]
+
+def calc_tfidf():
+    # TF
+    for k in g_regions.keys():
+        g_regions[k]["tf"] = {}
+        g_regions[k]["tf_idf"] = {}
+        total = g_regions[k]["totalcount"]
+        for (w, wc) in g_regions[k]["wordcount"].items():
+            g_regions[k]["tf"][w] = wc / total
+
+    # IDF
+        # Number of regions / regions containing word
+        idf = math.log(len(g_regions))
+        for (w, tf) in g_regions[k]["tf"].items():
+            tf_idf = tf * idf
+            g_regions[k]["tf_idf"][w] = tf_idf
 
 # Generate histogram of wc
 def histogram(res, top_n):
@@ -115,6 +165,35 @@ g_trainlist = []
 # List of objects containing info from parsed files
 g_res = []
 
+# List of regions for calculating distributions
+g_regions = {
+    "west": {},
+    "mid_atlantic": {},
+    "new_england": {},
+    "south": {},
+    "middle": {},
+}
+
+# List of UCSB docs by region
+g_UCSB_docs_region = {
+    "west": {
+        2, 3, 4, 5, 6, 8, 10, 11, 12, 15, 16, 17, 22, 28, 29, 31,
+        32, 36, 38, 41, 42, 43, 47, 48, 52, 53, 55, 56, 58
+    },
+    "mid_atlantic": {
+        14, 18, 19, 20, 25, 26, 27, 30, 35, 39, 44, 45, 54, 59
+    },
+    "new_england": {
+        21, 24, 33, 34, 49, 50, 51
+    },
+    "south": {
+        9, 37, 40, 46, 57, 60
+    },
+    "middle": {
+        1, 7, 13, 23
+    },
+}
+
 # Common words to ignore
 g_ignoreWords = []
 
@@ -135,6 +214,11 @@ with open("ignore_words.txt") as ignoreFile:
     for word in ignoreFile:
         g_ignoreWords.append(word.lower().strip())
 g_ignoreWords = set(g_ignoreWords)
+
+# Initialize regions
+for r in g_regions.values():
+    r["wordcount"] = {}
+    r["totalcount"] = 0
 
 # Load files/folders given
 g_loadlist = g_flist
@@ -159,12 +243,17 @@ for i in range(1, len(sys.argv)):
 
 # Parse individual files
 for fp in g_flist:
-    print(f"Parsing {fp.name}")
+    # print(f"Parsing {fp.name}")
     parse_file(fp, fp.suffix)
 
-# print(g_res)
+# Put files into appropriate regions
+res_to_region(g_res)
 
-visualize(g_res, 10)
+calc_tfidf()
+for k in g_regions.keys():
+    print(f"{k} tf: {g_regions[k]["tf_idf"]}")
+
+# visualize(g_res, 10)
 
 #Exit
 sys.exit(g_errno)
