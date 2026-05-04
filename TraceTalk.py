@@ -30,7 +30,7 @@ def vectorize(inputDict, regionDict):
     # For every word in region, check if it's in input
     # If it is, append (input tf-idf, region tf-idf)
     # Else, append (0, region tf-idf)
-    for rw in regionDict["wordcount"].keys():
+    for rw in regionDict["wordset"]:
         r_score = regionDict["tf_idf"][rw]
         i_score = 0
         if rw in inputDict["wordset"]:
@@ -46,6 +46,7 @@ def calc_tfidf(word_dict, wordset_list):
     word_dict["tf"] = {}
     word_dict["tf_idf"] = {}
     total = word_dict["totalcount"]
+
     for (w, wc) in word_dict["wordcount"].items():
         # We add 1 to avoid division by 0
         word_dict["tf"][w] = math.log10(wc / (total + 1))
@@ -58,12 +59,15 @@ def calc_tfidf(word_dict, wordset_list):
                 region_count += 1
 
         # Number of regions / regions containing word
-        # We add 1 to avoid division by 0
-        idf = math.log10(len(g_regions) / (region_count + 1))
+        # We add 1 inside to avoid idf of 0
+        if (region_count == 0):
+            idf = 0
+        else:
+            idf = math.log10(1 + len(g_regions) / region_count)
+
         for (w, tf) in word_dict["tf"].items():
             tf_idf = tf * idf
             word_dict["tf_idf"][w] = tf_idf
-
 
 # Cosine similarity with TF-IDF
 def calc_cos_similarity(vec_pair):
@@ -74,6 +78,9 @@ def calc_cos_similarity(vec_pair):
     mag_input = sum(qi ** 2 for qi, di in vec_pair) ** 0.5
     mag_region = sum(di ** 2 for qi, di in vec_pair) ** 0.5
     mp = mag_input * mag_region
+
+    if mp == 0:
+        return 0
 
     return dp / mp
 
@@ -151,6 +158,10 @@ def parse_txt(f):
         cos_sim = calc_cos_similarity(vec_pair)
         region_results[r] = cos_sim
 
+    if all(cs == 0 for cs in region_results.values()):
+        print("Error")
+        g_errno = 1
+
     return region_results
 
 def clean_res(res, wc_min):
@@ -161,6 +172,11 @@ def clean_res(res, wc_min):
             del wc[w]
 
     return res
+
+def res_output(res):
+    # Find the region with highest cosine similarity
+    r = max(res, key=res.get)
+    print(f"Most likely region: {r}")
 
 # Parse a given file
 def parse_file(fpath, ftype):
@@ -184,7 +200,7 @@ def parse_file(fpath, ftype):
             case _:
                 print(f"Input file: {fpath.name}")
                 res = parse_txt(f)
-                print(res)
+                res_output(res)
         fclose(f)
 
 # Puts all the results in a list of res into the correct regions
