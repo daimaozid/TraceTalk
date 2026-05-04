@@ -60,10 +60,10 @@ def calc_tfidf(word_dict, wordset_list):
 
         # Number of regions / regions containing word
         # We add 1 inside to avoid idf of 0
-        if (region_count == 0):
+        if region_count == 0 or len(g_regions) == region_count:
             idf = 0
         else:
-            idf = math.log10(1 + len(g_regions) / region_count)
+            idf = math.log10(len(g_regions) / region_count)
 
         for (w, tf) in word_dict["tf"].items():
             tf_idf = tf * idf
@@ -158,9 +158,6 @@ def parse_txt(f):
         cos_sim = calc_cos_similarity(vec_pair)
         region_results[r] = cos_sim
 
-    if all(cs == 0 for cs in region_results.values()):
-        print("Error")
-        g_errno = 1
 
     return region_results
 
@@ -173,10 +170,17 @@ def clean_res(res, wc_min):
 
     return res
 
+# Human readable output
 def res_output(res):
     # Find the region with highest cosine similarity
     r = max(res, key=res.get)
     print(f"Most likely region: {r}")
+
+# Evaluation output
+def res_output_eval(fid, res):
+    # Find the region with highest cosine similarity
+    r = max(res, key=res.get)
+    print(f"{fid} {r}")
 
 # Parse a given file
 def parse_file(fpath, ftype):
@@ -198,9 +202,18 @@ def parse_file(fpath, ftype):
             case ".info":
                 print("TODO: Implement .info (training file) support")
             case _:
-                print(f"Input file: {fpath.name}")
+                # print(f"Input file: {fpath.name}")
                 res = parse_txt(f)
-                res_output(res)
+                fid = re.search(r"\d+", fpath.stem)
+                fid = int(fid.group())
+                # print(res)
+                # res_output(res)
+
+                if all(cs == 0 for cs in res.values()):
+                    print("Unable to give precise result")
+                    g_errno = 1
+                else:
+                    res_output_eval(fid, res)
         fclose(f)
 
 # Puts all the results in a list of res into the correct regions
@@ -336,7 +349,7 @@ for i in range(1, len(sys.argv)):
             continue
 
     fpath = Path(arg)
-    print(f"Loading {fpath}")
+    # print(f"Loading {fpath}")
 
     # Check is directory or not
     if fpath.is_dir():
