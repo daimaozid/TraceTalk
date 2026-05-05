@@ -47,11 +47,14 @@ def calc_tfidf(word_dict, wordset_list):
     word_dict["tf_idf"] = {}
     total = word_dict["totalcount"]
 
+    # We add 1 inside the log to keep TF non-negative even when wc < total
     for (w, wc) in word_dict["wordcount"].items():
-        # We add 1 to avoid division by 0
-        word_dict["tf"][w] = math.log10(wc / (total + 1))
+        word_dict["tf"][w] = math.log10(1 + wc / (total + 1))
 
-    # IDF
+    # IDF + TF-IDF (computed per-word; previously this loop was nested under
+    # the TF loop which caused every word's tf_idf to be overwritten with the
+    # last word's IDF, producing nearly identical scores across regions).
+    for (w, tf) in word_dict["tf"].items():
         # How many regions a word belongs to
         region_count = 0
         for ws in wordset_list:
@@ -59,15 +62,12 @@ def calc_tfidf(word_dict, wordset_list):
                 region_count += 1
 
         # Number of regions / regions containing word
-        # We add 1 inside to avoid idf of 0
         if region_count == 0 or len(g_regions) == region_count:
             idf = 0
         else:
             idf = math.log10(len(g_regions) / region_count)
 
-        for (w, tf) in word_dict["tf"].items():
-            tf_idf = tf * idf
-            word_dict["tf_idf"][w] = tf_idf
+        word_dict["tf_idf"][w] = tf * idf
 
 # Cosine similarity with TF-IDF
 def calc_cos_similarity(vec_pair):
@@ -95,6 +95,10 @@ def parse_trn(f):
         "wordcount": dict(),
         # Count of all words in the document not including speakers
         "totalcount": 0,
+        # TF/TF-IDF (filled in only when classifying as input)
+        "tf": {},
+        "tf_idf": {},
+        "wordset": set(),
         # ID of doc
         "filename": "",
         # ID of doc
@@ -123,6 +127,18 @@ def parse_trn(f):
                 wc[w] = wc.get(w, 0) + 1
 
     return res
+
+# Classify a parsed document against the trained regions
+def classify_doc(res):
+    res["wordset"] = set(res["wordcount"].keys())
+    calc_tfidf(res, g_wordset_array)
+
+    region_results = {}
+    for r in g_regions.keys():
+        vec_pair = vectorize(res, g_regions[r])
+        region_results[r] = calc_cos_similarity(vec_pair)
+
+    return region_results
 
 # Parse input files
 # Treat them as purely text documents of words
@@ -183,12 +199,12 @@ def res_output_eval(fid, res):
     print(f"{fid} {r}")
 
 # Parse a given file
-def parse_file(fpath, ftype):
-    f = fopen(fp)
+def parse_file(fpath, ftype, is_input=False):
+    global g_errno
+    f = fopen(fpath)
     if f is not None:
         match ftype:
             case ".trn":
-                # res = clean_res(parse_trn(f), 1)
                 res = parse_trn(f)
 
                 res["filename"] = fpath.name
@@ -196,7 +212,15 @@ def parse_file(fpath, ftype):
                 fid = re.search(r"\d+", fpath.stem)
                 res["id"] = int(fid.group())
 
-                g_res.append(res)
+                if is_input:
+                    region_results = classify_doc(res)
+                    if all(cs == 0 for cs in region_results.values()):
+                        print(f"{res['id']} unknown")
+                        g_errno = 1
+                    else:
+                        res_output_eval(res["id"], region_results)
+                else:
+                    g_res.append(res)
             case ".cha":
                 print("TODO: Implement .cha support")
             case ".info":
@@ -210,7 +234,7 @@ def parse_file(fpath, ftype):
                 # res_output(res)
 
                 if all(cs == 0 for cs in res.values()):
-                    print("Unable to give precise result")
+                    print(f"{fid} unknown")
                     g_errno = 1
                 else:
                     res_output_eval(fid, res)
@@ -291,7 +315,7 @@ g_regions = {
 # Set of words per region
 g_wordset_array = []
 
-# List of UCSB docs by region
+# List of UCSB docs by region (seq IDs 1..60)
 g_UCSB_docs_region = {
     "west": {
         2, 3, 4, 5, 6, 8, 10, 11, 12, 15, 16, 17, 22, 28, 29, 31,
@@ -310,6 +334,41 @@ g_UCSB_docs_region = {
         1, 7, 13, 23
     },
 }
+
+# List of CABank docs by region (seq IDs 61..177; mapping derived from
+# cabank_cleaned/mapping.txt's state column -> US Census region grouping;
+# the seq IDs are assigned by run_cabank.py in alphabetical filename order
+# over the 117 cabank docs whose state is known).
+g_CABank_docs_region = {
+    "west": {
+        64, 66, 67, 68, 69, 84, 100, 108,
+        111, 114, 125, 126, 135, 143, 147, 148,
+        149, 177
+    },
+    "mid_atlantic": {
+        61, 62, 65, 71, 72, 74, 83, 87,
+        89, 94, 95, 96, 98, 103, 104, 110,
+        112, 116, 119, 120, 121, 122, 123, 124,
+        127, 130, 132, 133, 150, 154, 156, 158,
+        160, 162, 165, 176
+    },
+    "new_england": {
+        75, 76, 77, 85, 88, 113, 115, 138,
+        139, 142
+    },
+    "south": {
+        63, 81, 86, 90, 97, 106, 107, 109,
+        145, 146, 155, 157, 159, 174, 175
+    },
+    "middle": {
+        70, 73, 78, 79, 80, 82, 91, 92,
+        93, 99, 101, 102, 105, 117, 118, 128,
+        129, 131, 134, 136, 137, 140, 141, 144,
+        151, 152, 153, 161, 163, 164, 166, 167,
+        168, 169, 170, 171, 172, 173
+    },
+}
+
 
 # Common words to ignore
 g_ignoreWords = []
@@ -380,7 +439,7 @@ for r in g_regions.keys():
 # Parse individual input files
 for fp in g_flist:
     # print(f"Parsing {fp.name}")
-    parse_file(fp, fp.suffix)
+    parse_file(fp, fp.suffix, is_input=True)
 
 # for k in g_regions.keys():
     # print(f"{k} tf: {g_regions[k]["tf_idf"]}")

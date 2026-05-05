@@ -1,7 +1,10 @@
 *.txt
+*.text
 *.trn
 *.zip
+*.cha
 .DS_Store
 dev
 tags
 testing
+CABank
